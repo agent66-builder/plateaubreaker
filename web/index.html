@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PlateauBreaker — your Hevy coach that shows its work</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#262d38;--txt:#e8edf3;--mut:#93a1b3;
+--acc:#3fb950;--warn:#d29922;--bad:#f85149;--blue:#58a6ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);
+font:16px/1.55 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:28px 20px 64px}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+.logo{font-size:26px;font-weight:800;letter-spacing:-.5px}.logo span{color:var(--acc)}
+.tag{color:var(--mut);max-width:560px}
+.btn{background:var(--acc);color:#06130a;border:0;border-radius:10px;
+padding:11px 18px;font-weight:700;cursor:pointer;font-size:15px}
+.btn.ghost{background:transparent;color:var(--txt);border:1px solid var(--line)}
+.hero{background:linear-gradient(135deg,#13251a,#101820);border:1px solid var(--line);
+border-radius:16px;padding:24px;margin:22px 0}
+.hero h1{margin:0 0 8px;font-size:30px;letter-spacing:-.5px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.card h3{margin:0 0 2px;font-size:18px}.sub{color:var(--mut);font-size:13px}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700}
+.plateau{background:#3a2d10;color:var(--warn)}.progressing{background:#12351c;color:var(--acc)}
+.regressing{background:#3d1717;color:var(--bad)}.insufficient{background:#222;color:var(--mut)}
+.big{font-size:30px;font-weight:800}.big small{font-size:14px;color:var(--mut);font-weight:600}
+.ev{color:var(--mut);font-size:14px;margin:8px 0}.rx{border-top:1px solid var(--line);
+padding-top:10px;font-size:14px}.rx b{color:var(--blue)}
+h2{margin:34px 0 14px;letter-spacing:-.3px}
+.bar-row{display:grid;grid-template-columns:110px 1fr 150px;gap:12px;align-items:center;margin:8px 0;font-size:14px}
+.track{position:relative;height:14px;background:#0a0e13;border:1px solid var(--line);border-radius:7px}
+.land{position:absolute;top:0;bottom:0;background:#1d3a26;border-radius:7px}
+.fill{position:absolute;top:2px;bottom:2px;left:2px;background:var(--acc);border-radius:5px}
+.fill.out{background:var(--warn)}
+.note{color:var(--mut);font-size:13px;margin-top:26px}
+pre{background:#0a0e13;border:1px solid var(--line);border-radius:12px;padding:16px;
+overflow:auto;font-size:13px;display:none}
+svg{width:100%;height:74px}
+</style></head><body><div class="wrap">
+<header><div><div class="logo">Plateau<span>Breaker</span></div>
+<div class="tag">An agent coach for Hevy that finds your stuck lifts,
+shows the numbers behind every call, and only writes a new routine
+after you approve it.</div></div>
+<div><button class="btn" onclick="connect()">Connect Hevy</button>
+<button class="btn ghost" onclick="loadDemo()">View demo data</button></div></header>
+
+<div class="hero"><h1 id="headline">Loading analysis…</h1>
+<div class="sub" id="meta"></div></div>
+
+<h2>Your lifts</h2><div class="grid" id="lifts"></div>
+
+<h2>Weekly volume vs landmarks</h2><div class="card" id="volume"></div>
+
+<h2>Next-session plan</h2>
+<div class="card"><p class="ev">PlateauBreaker drafts the routine below from the
+evidence above. Nothing is written to your Hevy account until you approve —
+edit or reject any lift first.</p>
+<div id="plan"></div>
+<button class="btn" onclick="approve()">Approve &amp; write routine to Hevy</button>
+<button class="btn ghost" onclick="document.getElementById('payload').style.display='block'">Inspect payload</button>
+<pre id="payload"></pre><p class="sub" id="approve-note"></p></div>
+
+<p class="note" id="datanote"></p>
+</div>
+<script>
+const DEMO = __DEMO_JSON__;
+let current = null;
+function spark(series,color){
+  if(series.length<2) return "";
+  const ys=series.map(p=>p.e1rm),min=Math.min(...ys)-2,max=Math.max(...ys)+2;
+  const pts=series.map((p,i)=>`${(i/(series.length-1))*300},${66-((p.e1rm-min)/(max-min))*58}`).join(" ");
+  return `<svg viewBox="0 0 300 74" preserveAspectRatio="none">
+  <polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2.5"/></svg>`;
+}
+const COLORS={plateau:"#d29922",progressing:"#3fb950",regressing:"#f85149",insufficient:"#93a1b3"};
+function render(r,note){
+  current=r;
+  document.getElementById("headline").textContent=r.headline;
+  document.getElementById("meta").textContent=
+    `${r.workouts_analysed} workouts analysed · e1RM via Epley (reps capped at 12) · trend = last 6 sessions`;
+  document.getElementById("lifts").innerHTML=r.lifts.map(l=>`
+   <div class="card"><span class="badge ${l.status}">${l.status.toUpperCase()}</span>
+   <h3>${l.exercise}</h3><div class="sub">${l.muscle} · ${l.sessions} sessions · ${l.span_days} days</div>
+   <div class="big">${l.latest_e1rm}<small> kg e1RM · best ${l.best_e1rm} · trend ${l.slope_kg_week>0?"+":""}${l.slope_kg_week} kg/week</small></div>
+   ${spark(l.series,COLORS[l.status])}
+   ${l.evidence.map(e=>`<p class="ev">${e}</p>`).join("")}
+   <div class="rx"><b>Next:</b> ${l.prescription.detail||""}</div></div>`).join("");
+  document.getElementById("volume").innerHTML=r.volume.map(v=>{
+    const scale=24,left=v.landmark[0]/scale*100,w=(v.landmark[1]-v.landmark[0])/scale*100;
+    const fw=Math.min(v.sets_per_week/scale*100,100);
+    return `<div class="bar-row"><span>${v.muscle}</span>
+    <div class="track"><div class="land" style="left:${left}%;width:${w}%"></div>
+    <div class="fill ${v.verdict==="in range"?"":"out"}" style="width:${fw}%"></div></div>
+    <span>${v.sets_per_week} sets/wk · target ${v.landmark[0]}–${v.landmark[1]} · ${v.verdict}</span></div>`;
+  }).join("");
+  const plan=r.lifts.filter(l=>l.prescription.next_weight_kg);
+  document.getElementById("plan").innerHTML=plan.map(l=>
+   `<p class="ev"><b style="color:var(--txt)">${l.exercise}</b> — 3 sets at
+    ${l.prescription.next_weight_kg} kg x ${l.top_set.reps} (${l.prescription.action.replaceAll("_"," ")})</p>`).join("");
+  document.getElementById("payload").textContent=JSON.stringify(r.routine_payload,null,2);
+  document.getElementById("datanote").textContent=note;
+}
+function loadDemo(){render(DEMO,
+ "Demo mode: 12 weeks of generated sample training in exact Hevy API shape, clearly labelled. Connect Hevy to run the same analysis on your own account.");}
+function connect(){location.href="/oauth/start";}
+async function approve(){
+  const n=document.getElementById("approve-note");
+  const res=await fetch("/api/approve",{method:"POST"});
+  n.textContent=(await res.json()).message;
+}
+loadDemo();
+</script></body></html>
