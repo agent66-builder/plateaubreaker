@@ -11,9 +11,12 @@ import os
 import urllib.parse
 import urllib.request
 
-API = "https://api.hevyapp.com"
+# Env overrides exist for hosts whose free tier blocks direct Hevy egress
+# (e.g. PythonAnywhere allowlist pending): point these at a keyed proxy.
+API = os.environ.get("HEVY_API_BASE", "https://api.hevyapp.com").rstrip("/")
 AUTH = "https://hevy.com/oauth/authorize"
-TOKEN = "https://hevy.com/api/token"
+TOKEN = os.environ.get("HEVY_TOKEN_URL", "https://hevy.com/api/token")
+PROXY_KEY = os.environ.get("HEVY_PROXY_KEY", "")
 
 
 def authorize_url(client_id: str, redirect_uri: str, state: str) -> str:
@@ -23,9 +26,12 @@ def authorize_url(client_id: str, redirect_uri: str, state: str) -> str:
 
 
 def _post_form(url: str, fields: dict) -> dict:
+    headers = {"Content-Type": "application/x-www-form-urlencoded",
+               "User-Agent": "PlateauBreaker/1.0"}
+    if PROXY_KEY:
+        headers["x-proxy-key"] = PROXY_KEY
     req = urllib.request.Request(
-        url, data=urllib.parse.urlencode(fields).encode(),
-        headers={"Content-Type": "application/x-www-form-urlencoded"})
+        url, data=urllib.parse.urlencode(fields).encode(), headers=headers)
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.load(r)
 
@@ -49,9 +55,14 @@ class HevyClient:
 
     def _headers(self):
         if self.access_token:
-            return {"Authorization": f"Bearer {self.access_token}",
-                    "Accept": "application/json"}
-        return {"api-key": self.api_key or "", "Accept": "application/json"}
+            h = {"Authorization": f"Bearer {self.access_token}",
+                 "Accept": "application/json"}
+        else:
+            h = {"api-key": self.api_key or "", "Accept": "application/json"}
+        if PROXY_KEY:
+            h["x-proxy-key"] = PROXY_KEY
+        h["User-Agent"] = "PlateauBreaker/1.0"
+        return h
 
     def _get(self, path: str) -> dict:
         req = urllib.request.Request(API + path, headers=self._headers())
@@ -64,6 +75,20 @@ class HevyClient:
         while page <= max_pages:
             data = self._get(f"/v1/workouts?page={page}&pageSize=10")
             batch = data.get("workouts", [])
+            out.extend(batch)
+            if page >= data.get("page_count", page) or not batch:
+                break
+            page += 1
+        return out
+
+    def exercise_templates(self, max_pages: int = 20) -> list:
+        """Full exercise catalog (built-in + custom), for resolving
+        template IDs by title. pageSize cap is 100 for this endpoint."""
+        out, page = [], 1
+        while page <= max_pages:
+            data = self._get(
+                f"/v1/exercise_templates?page={page}&pageSize=100")
+            batch = data.get("exercise_templates", [])
             out.extend(batch)
             if page >= data.get("page_count", page) or not batch:
                 break
