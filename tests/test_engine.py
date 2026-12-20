@@ -66,7 +66,31 @@ class TestEdgeCases(unittest.TestCase):
         report = engine.analyse([])
         self.assertEqual(report["workouts_analysed"], 0)
         self.assertEqual(report["lifts"], [])
-        self.assertIn("No plateaus", report["headline"])
+        self.assertIn("No workouts", report["headline"])
+        self.assertEqual(
+            engine.routine_payload(report)["routine"]["exercises"], [])
+
+    def test_starter_payload_uses_catalog_ids_no_guessed_weight(self):
+        templates = [
+            {"id": "SQ1", "title": "Squat (Barbell)"},
+            {"id": "BP1", "title": "Bench Press (Barbell)"},
+            {"id": "RW1", "title": "Bent Over Row (Barbell)"},
+            {"id": "RD1", "title": "Romanian Deadlift (Barbell)"},
+            {"id": "OP1", "title": "Overhead Press (Barbell)"},
+            {"id": "XX1", "title": "Bench Press (Dumbbell)"},
+        ]
+        payload = engine.starter_routine_payload(templates)
+        ids = [e["exercise_template_id"]
+               for e in payload["routine"]["exercises"]]
+        self.assertEqual(ids, ["SQ1", "BP1", "RW1", "RD1", "OP1"])
+        for ex in payload["routine"]["exercises"]:
+            self.assertEqual(len(ex["sets"]), 3)
+            self.assertTrue(all("weight_kg" not in s for s in ex["sets"]))
+
+    def test_routine_payload_uses_template_id_not_name(self):
+        payload = engine.routine_payload(engine.analyse(demo_workouts()))
+        for ex in payload["routine"]["exercises"]:
+            self.assertNotIn(" ", ex["exercise_template_id"])
 
     def test_routine_payload_shape(self):
         report = engine.analyse(demo_workouts())
