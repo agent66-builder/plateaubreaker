@@ -42,6 +42,7 @@ def _parse(ts: str) -> datetime:
 @dataclass
 class LiftReport:
     exercise: str
+    exercise_template_id: str
     muscle: str
     sessions: int
     span_days: int
@@ -63,7 +64,8 @@ def _slope(xs, ys):
     return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / den if den else 0.0
 
 
-def analyse_lift(exercise: str, sessions: list) -> LiftReport:
+def analyse_lift(exercise: str, sessions: list,
+                 exercise_template_id: str = "") -> LiftReport:
     """sessions: [(datetime, [sets])] oldest first, Hevy set shape."""
     points = []
     for when, sets in sessions:
@@ -76,7 +78,9 @@ def analyse_lift(exercise: str, sessions: list) -> LiftReport:
                        "e1rm": round(e1rm(top["weight_kg"], top["reps"]), 1),
                        "top": f'{top["weight_kg"]:g} kg x {top["reps"]}',
                        "_when": when, "_top": top})
-    rep = LiftReport(exercise=exercise, muscle=MUSCLE.get(exercise, "other"),
+    rep = LiftReport(exercise=exercise,
+                     exercise_template_id=exercise_template_id,
+                     muscle=MUSCLE.get(exercise, "other"),
                      sessions=len(points), span_days=0, best_e1rm=0.0,
                      latest_e1rm=0.0, slope_kg_week=0.0,
                      status="insufficient", top_set={})
@@ -170,20 +174,28 @@ def weekly_volume(workouts: list, now: datetime | None = None) -> list:
 def analyse(workouts: list) -> dict:
     """Full report from Hevy-shaped workouts (newest first or any order)."""
     by_exercise: dict = {}
+    template_ids: dict = {}
     for w in workouts:
         when = _parse(w["start_time"])
         for ex in w.get("exercises", []):
-            by_exercise.setdefault(ex.get("title", "?"), []).append(
+            name = ex.get("title", "?")
+            by_exercise.setdefault(name, []).append(
                 (when, ex.get("sets", [])))
+            if ex.get("exercise_template_id"):
+                template_ids[name] = ex["exercise_template_id"]
     lifts = []
     for name, sessions in by_exercise.items():
         sessions.sort(key=lambda s: s[0])
-        lifts.append(analyse_lift(name, sessions))
+        lifts.append(analyse_lift(name, sessions, template_ids.get(name, "")))
     order = {"plateau": 0, "regressing": 1, "progressing": 2, "insufficient": 3}
     lifts.sort(key=lambda r: (order[r.status], -r.best_e1rm))
     volume = weekly_volume(workouts)
     stuck = [r.exercise for r in lifts if r.status == "plateau"]
     headline = (
+        "No workouts in this Hevy account yet, so there is no trend to "
+        "analyse. Approve a starter session to create your first routine, "
+        "then log it in Hevy."
+        if not workouts else
         f"{len(stuck)} lift(s) plateaued: {', '.join(stuck)}. "
         "The plan below changes the stimulus instead of adding junk volume."
         if stuck else
@@ -202,10 +214,57 @@ def routine_payload(report: dict, title: str = "PlateauBreaker - next session") 
         p = lift.get("prescription") or {}
         if p.get("action") in (None, "keep_logging"):
             continue
+        # Hevy requires the catalog template ID, never the display name.
+        # Skip rather than invent an ID when history did not carry one.
+        if not lift.get("exercise_template_id"):
+            continue
         exercises.append({
-            "exercise_template_id": lift["exercise"],
+            "exercise_template_id": lift["exercise_template_id"],
             "sets": [{"type": "normal",
                       "weight_kg": p.get("next_weight_kg"),
                       "reps": lift["top_set"].get("reps")} for _ in range(3)],
             "notes": p.get("detail", "")})
     return {"routine": {"title": title, "exercises": exercises}}
+
+
+# Search terms for a first session when the account has no history.
+# Matched against the live Hevy catalog; IDs are never hardcoded/invented.
+STARTER_SEARCHES = (
+    ("squat (barbell)", "squat"),
+    ("bench press (barbell)", "bench press"),
+    ("bent over row (barbell)", "barbell row", "bent over row"),
+    ("romanian deadlift (barbell)", "romanian deadlift"),
+    ("overhead press (barbell)", "overhead press"),
+)
+
+
+def starter_routine_payload(templates: list) -> dict:
+    """First-session routine from real catalog templates.
+
+    No weights are prescribed: with zero history any load would be a
+    guess, so sets carry reps only and the note tells the lifter to
+    pick a light weight they can log honestly.
+    """
+    by_title = {}
+    for t in templates:
+        title = (t.get("title") or "").strip().lower()
+        if title and t.get("id"):
+            by_title.setdefault(title, t["id"])
+    exercises, used = [], set()
+    for terms in STARTER_SEARCHES:
+        template_id = next((by_title[t] for t in terms if t in by_title), None)
+        if template_id is None:  # fall back to a contains match, shortest title
+            matches = sorted((title for title in by_title
+                              if any(term in title for term in terms)),
+                             key=len)
+            template_id = by_title[matches[0]] if matches else None
+        if not template_id or template_id in used:
+            continue
+        used.add(template_id)
+        exercises.append({
+            "exercise_template_id": template_id,
+            "sets": [{"type": "normal", "reps": 8} for _ in range(3)],
+            "notes": "Starter session: choose a light weight, log every "
+                     "set in Hevy, and PlateauBreaker will analyse the trend."})
+    return {"routine": {"title": "PlateauBreaker - starter session",
+                        "exercises": exercises}}
