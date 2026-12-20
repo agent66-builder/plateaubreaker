@@ -34,6 +34,12 @@ Built for **Hevy Labs, first edition** (Best AI & Agents / Best Insight).
   `POST /v1/routines` payload. Nothing touches your account until you tap
   approve. That is the whole point: an agent with write access should ask.
 
+- **Empty-history starter** — a brand-new Hevy account with no workouts
+  gets a starter session built from real exercise-template IDs in the
+  Hevy catalogue (5 lifts, 3x8, no guessed weights), still approval-gated.
+  Proven end to end on 20 Dec 2026: Connect, analysis, and one approved
+  routine written back to Hevy.
+
 ## Try it in 10 seconds (demo mode)
 
 ```bash
@@ -61,7 +67,7 @@ python3 app.py
 ```
 
 3. Open the page, click **Connect Hevy**, approve on Hevy's consent screen.
-   Tokens live in server memory only — never persisted, never logged.
+   Tokens live in a private server-side session file (mode 600, 7-day expiry) — never logged, sold, or shared.
 4. Review the analysis, inspect the routine payload, approve to write it.
 
 Personal API key mode (Hevy Pro, your own data only) is also supported by
@@ -81,7 +87,7 @@ the client library via the `HEVY_API_KEY` environment variable.
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests -v   # 10 tests, offline
+python3 -m unittest discover -s tests -v   # 16 tests, offline
 ```
 
 ## Architecture
@@ -95,14 +101,13 @@ Demo data (same API shape) ─────────────────�
 ```
 
 Stdlib-only Python server (`app.py`); `docs/index.html` is a static,
-account-free demo build suitable for GitHub Pages. Live mode keeps tokens
-in server memory only.
+account-free demo build suitable for GitHub Pages. Live mode keeps tokens in a private server-side session file (mode 600).
 
 ## Privacy
 
 Read scopes by default; the single write (creating a routine) happens only
 after explicit in-app approval. User data is never sold, never used to
-train models, and tokens are held in memory only. Demo data is generated
+train models, and tokens are held in a private server-side session file (mode 600, 7-day expiry). Demo data is generated
 locally with a fixed seed and labelled as such everywhere it appears.
 
 ## Roadmap
@@ -111,7 +116,6 @@ locally with a fixed seed and labelled as such everywhere it appears.
   (`workout.created` app webhook, HMAC-verified)
 - Variation library per lift for plateau swaps
 - RPE-drift fatigue signal when RPE logging is consistent
-- Exercise-template ID mapping from `GET /v1/exercise_templates`
 
 ## License
 
